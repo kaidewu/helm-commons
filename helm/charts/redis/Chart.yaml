@@ -1,0 +1,16 @@
+apiVersion: v2
+name: redis
+description: Lightweight Redis chart optimized for K3s
+type: application
+version: 0.1.0
+appVersion: "7.2"
+keywords:
+  - redis
+  - cache
+  - database
+  - k3s
+home: https://github.com/kaidewu/helm-commons/helm/charts/redis
+maintainers:
+  - name: Kaidewu
+    email: kaide@kaidewu.com
+icon: https://raw.githubusercontent.com/redis/redis-doc/master/redis.png

@@ -1,0 +1,25 @@
+{{- if .Values.ingress.enabled }}
+{{- $fullName := include "grafana.fullname" . -}}
+{{- $svcPort := .Values.service.port -}}
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "grafana.labels" . | nindent 4 }}
+spec:
+  hosts:
+    {{- if required "ingress.hosts is required when ingress is enabled" .Values.ingress.hosts }}
+    {{- toYaml .Values.ingress.hosts | nindent 4 }}
+    {{- else }}
+    - "*"
+    {{- end }}
+  gateways:
+    - istio-ingress/self-hosted-gateway
+  http:
+    - route:
+        - destination:
+            host: {{ $fullName }}.{{ .Release.Namespace }}.svc.cluster.local
+            port:
+              number: {{ $svcPort }}
+{{- end }}

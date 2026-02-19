@@ -1,0 +1,4 @@
+metalLB:
+  enabled: false
+  addressPool:
+    addresses: {}

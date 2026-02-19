@@ -1,0 +1,77 @@
+{{- if .Values.backups.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "postgres.fullname" . }}-backups
+spec:
+  schedule: {{ .Values.backups.schedule | quote }}
+  successfulJobsHistoryLimit: 0
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: {{ include "postgres.fullname" . }}-backups
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+              env:
+                - name: POSTGRES_USER
+                  value: {{ .Values.postgres.auth.username | default "postgres" | quote }}
+                - name: PGPASSWORD
+                  valueFrom: 
+                      secretKeyRef:
+                        name: {{ include "postgres.fullname" . }}-secret
+                        key: PG_PASSWORD
+                - name: POSTGRES_HOST
+                  value: "{{ include "postgres.fullname" . }}.{{ .Release.Namespace }}.svc"
+                - name: POSTGRES_PORT
+                  value: {{ .Values.service.port | quote }}
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -e
+
+                  # Define backup parameters (customize as needed)
+                  BACKUP_DIR={{ .Values.backups.backupPath }}
+                  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+                  DAYS_TO_KEEP={{ .Values.backups.days }}
+                  MAX_BACKUPS={{ .Values.backups.maxLogs }}
+
+                  # Create timestamped backup root
+                  BACKUP_ROOT="$BACKUP_DIR/postgres-backup-$TIMESTAMP"
+                  mkdir -p "$BACKUP_ROOT"
+
+                  # Get a list of all database names (excluding templates)
+                  DATABASES=$(psql -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" -Atc "SELECT datname FROM pg_database WHERE datistemplate = false;")
+
+                  # Dump each database into its own folder
+                  for DB in $DATABASES; do
+                      DB_FOLDER="$BACKUP_ROOT/$DB"
+                      mkdir -p "$DB_FOLDER"
+                      echo "Backing up database: $DB"
+                      pg_dump -h "$POSTGRES_HOST" -p "$POSTGRES_PORT" -U "$POSTGRES_USER" "$DB" > "$DB_FOLDER/${DB}.sql"
+                  done
+
+                  # Archive the backup folder
+                  TAR_FILE="$BACKUP_DIR/postgres-backup-$TIMESTAMP.tar.gz"
+                  tar -czf "$TAR_FILE" -C "$BACKUP_DIR" "postgres-backup-$TIMESTAMP"
+                  rm -rf "$BACKUP_ROOT"
+                  echo "Backup complete: $TAR_FILE"
+
+                  # Remove files older than N days
+                  find "$BACKUP_DIR" -name "postgres-backup-*.tar.gz" -type f -mtime +$DAYS_TO_KEEP -exec rm {} \;
+
+                  # Keep only the N most recent backups
+                  ls -1t "$BACKUP_DIR"/postgres-backup-*.tar.gz | tail -n +$((MAX_BACKUPS+1)) | xargs -r rm --
+                  echo "Cleanup complete."
+              volumeMounts:
+                - name: zfs-backup
+                  mountPath: {{ .Values.backups.backupPath }}
+          volumes:
+            - name: zfs-backup
+              hostPath:
+                path: {{ .Values.backups.backupPath }}      # <-- must exist on the node (mounted ZFS pool)
+                type: DirectoryOrCreate
+{{- end }}

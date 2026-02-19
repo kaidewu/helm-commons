@@ -1,0 +1,53 @@
+{{- if .Values.backups.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "pihole.fullname" . }}-backups
+spec:
+  schedule: {{ .Values.backups.schedule | quote }}
+  successfulJobsHistoryLimit: 0
+  failedJobsHistoryLimit: 3
+  terminationGracePeriodSeconds: 60
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: {{ include "pihole.fullname" . }}-backups
+              image: alpine:latest
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -e
+                  BACKUP_DIR={{ .Values.backups.backupPath }}
+                  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+                  TAR_FILE=$BACKUP_DIR/pvc-backup-$TIMESTAMP.tar.gz
+
+                  echo "Creating backup: $TAR_FILE"
+                  tar -czf $TAR_FILE -C /etc pihole dnsmasq.d
+                  echo "Backup complete."
+
+                  # Remove files older than {{ .Values.backups.days }} days
+                  find "$BACKUP_DIR" -name "pvc-backup-*.tar.gz" -type f -mtime +{{ .Values.backups.days }} -exec rm {} \;
+
+                  # Keep only the {{ .Values.backups.maxLogs }} most recent backups (delete the rest)
+                  ls -1t "$BACKUP_DIR"/pvc-backup-*.tar.gz | tail -n +$(({{ .Values.backups.maxLogs }}+1)) | xargs -r rm --
+                  echo "Cleanup complete."
+              volumeMounts:
+                - name: {{ template "pihole.fullname" . }}-pvc
+                  mountPath: /etc/pihole
+                - name: {{ include "pihole.fullname" . }}-pvc
+                  mountPath: /etc/dnsmasq.d
+                - name: zfs-backup
+                  mountPath: {{ .Values.backups.backupPath }}
+          volumes:
+            - name: {{ include "pihole.fullname" . }}-pvc
+              persistentVolumeClaim:
+                claimName: {{ include "pihole.fullname" . }}   # <-- replace with your PVC name
+            - name: zfs-backup
+              hostPath:
+                path: {{ .Values.backups.backupPath }}       # <-- must exist on the node (mounted ZFS pool)
+                type: DirectoryOrCreate
+{{- end }}
